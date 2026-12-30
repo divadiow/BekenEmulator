@@ -5,7 +5,8 @@
 NetStack::NetStack(const NetConfig &cfg, NetLogFn logfn, void *log_ctx)
     : output(0), output_ctx(0), on_frame(0), on_frame_ctx(0),
       gateway(cfg.gateway), log_(logfn), log_ctx_(log_ctx), mac_(cfg.mac),
-      netmask_(Bytes("\xff\xff\xff\x00", 4)), net_out_(cfg.net_out), now_us_(0),
+      netmask_(Bytes("\xff\xff\xff\x00", 4)), net_out_(cfg.net_out),
+      lan_socket_(BK_BAD_SOCK), lan_received_(0), lan_poll_us_(0), now_us_(0),
       pool_next_(100), next_port_(40000), dns_next_id_(1), sink_next_(1),
       forwards_(cfg.forwards), dhcp_state_("INIT"), dhcp_xid_(0x5A17C0DE), dhcp_next_us_(0),
       link_(false), link_up_valid_(false), link_up_us_(0), next_probe_us_(0), probe_sent_(false),
@@ -39,6 +40,7 @@ void NetStack::retire(TcpConn *conn) {
 
 /* Release host resources and forget all TLS credential material. */
 void NetStack::close() {
+    if (lan_socket_ != BK_BAD_SOCK) { sock_close(lan_socket_); lan_socket_ = BK_BAD_SOCK; }
     if (io_) io_->shutdown();
     tls_psks_.clear(); tuya_legacy_identity_psk_ = false;
     tls_identities_.clear();
@@ -59,6 +61,7 @@ void NetStack::forget_connection(TcpConn *conn) {
 
 void NetStack::device_reset(u64 now_us) {
     now_us_ = now_us;
+    lan_poll_us_ = 0; lan_received_ = 0; lan_pending_.clear();
     io_->reset_connections();
     for (std::map<ConnKey, TcpConn *>::iterator it = conns_.begin(); it != conns_.end(); ++it) { forget_connection(it->second); retire(it->second); }
     conns_.clear();
@@ -124,11 +127,13 @@ void NetStack::arp_in(const Bytes &p, const Bytes &src_mac) {
     if (op == 1 && !ip.empty() && tpa == ip) {
         Bytes reply = be16(1) + be16(ETH_IP) + (char)6 + (char)4 + be16(2) + mac_ + ip + sha + spa;
         send_eth(sha, ETH_ARP, reply);
-    } else if (op == 1 && gateway && tpa != spa && !local(tpa)) {
+    } else if (op == 1 && gateway && tpa != spa && (!local(tpa) || lan_host(tpa) >= 0)) {
         Bytes reply = be16(1) + be16(ETH_IP) + (char)6 + (char)4 + be16(2) + mac_ + tpa + sha + spa;
         send_eth(sha, ETH_ARP, reply);
     }
 }
+#include "netstack_lan.h"
+
 bool NetStack::local(const Bytes &ipaddr) {
     if (ip.empty() || ipaddr.size() < 4) return false;
     for (int i = 0; i < 4; i++) if (((u8)ipaddr[i] & (u8)netmask_[i]) != ((u8)ip[i] & (u8)netmask_[i])) return false;
@@ -145,6 +150,8 @@ void NetStack::ipv4_in(const Bytes &p, const Bytes &src_mac) {
     Bytes src = p.substr(12, 4), dst = p.substr(16, 4);
     Bytes payload = (total >= ihl && total <= (int)p.size()) ? p.substr(ihl, total - ihl) : p.substr(ihl);
     if (src != Bytes("\x00\x00\x00\x00", 4) && src_mac == device_mac_) { device_ip_ = src; arp_[src] = src_mac; }
+    if (proto == IP_UDP && lan_socket_ != BK_BAD_SOCK && total >= ihl + 8 && total <= (int)p.size()
+        && lan_send(p.substr(0, total))) return;
     if (proto == IP_UDP) udp_in(src, dst, payload);
     else if (proto == IP_TCP) tcp_in(src, dst, payload);
     else if (proto == IP_ICMP) icmp_in(src, dst, payload);
@@ -289,7 +296,8 @@ void NetStack::dhcp_server(const Bytes &src, int sport, const Bytes &data) {
     Bytes chaddr = data.substr(28, 6);
     Bytes lease_ip;
     std::map<Bytes, Bytes>::iterator it = leases_.find(chaddr);
-    if (it == leases_.end()) { lease_ip = ip.substr(0, 3) + (char)pool_next_; pool_next_++; leases_[chaddr] = lease_ip; }
+    if (lan_socket_ != BK_BAD_SOCK) lease_ip = ip.substr(0, 3) + (char)(LAN_FIRST + lan_.node - 1);
+    else if (it == leases_.end()) { lease_ip = ip.substr(0, 3) + (char)pool_next_; pool_next_++; leases_[chaddr] = lease_ip; }
     else lease_ip = it->second;
     int reply_type;
     if (mtype == 1) reply_type = 2;
@@ -474,6 +482,10 @@ void NetStack::forward_open(sock_t sock, int dport) {
 }
 void NetStack::tick(u64 now_us) {
     now_us_ = now_us;
+    if (lan_socket_ != BK_BAD_SOCK && now_us >= lan_poll_us_) {
+        lan_poll_us_ = now_us + 1000;
+        lan_poll();
+    }
     dhcp_client_tick();
     if (!gateway && link_ && !ip.empty() && !device_ip_.empty() && !probe_sent_) {
         probe_sent_ = true; send_arp_request(device_ip_); send_ping(device_ip_);

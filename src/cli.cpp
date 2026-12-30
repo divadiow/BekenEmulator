@@ -40,7 +40,7 @@ enum ActId {
     A_HELP, A_DUMP, A_ONLY_UART, A_TRACE_PC, A_WITH_BOOT, A_UART1_HEX, A_UART1_RX, A_UART1_RX_DELAY,
     A_TUYAMCU, A_TUYAMCU_PID, A_TUYAMCU_RAW, A_TUYAMCU_DP, A_TUYAMCU_INJECT, A_XVR_SELFCLEAR,
     A_BLE_CORE, A_WIFI, A_WIFI_PEER, A_WIFI_SSID, A_WIFI_PASS, A_WIFI_CHANNEL, A_WIFI_MAC,
-    A_NET_FORWARD, A_NET_OUT, A_NET_HTTP_GET, A_MQTT_PUBLISH, A_PCAP_IP, A_PCAP, A_SNAPSHOT_SAVE,
+    A_NET_FORWARD, A_UDP_LAN, A_LAN_FAULTS, A_NET_OUT, A_NET_HTTP_GET, A_MQTT_PUBLISH, A_PCAP_IP, A_PCAP, A_SNAPSHOT_SAVE,
     A_SNAPSHOT_AT, A_SNAPSHOT_LOAD, A_GPIO_INPUT, A_ADC, A_DEEP_SLEEP_WAKE, A_KEY, A_CHIP, A_ROM,
     A_ROM_HLE, A_XTAL_MHZ, A_PSRAM_MB, A_UART_TCP, A_REALTIME, A_INSN_CYCLES, A_ELF, A_BLE_CENTRAL, A_WIFI_AP, A_EFUSE, A_FLASH_SAVE, A_PC_PROFILE, A_ROM_BOOT, A_COUNT
 };
@@ -172,6 +172,13 @@ void build_parser()
         "to the device's port DPORT over the virtual network, e.g. "
         "--net-forward 8080:80 then open http://127.0.0.1:8080/ for the "
         "firmware's own web panel. Repeatable.");
+    add(A_UDP_LAN, "--udp-lan", 0, K_STORE, T_STR, "BASE:COUNT:ID",
+        "Connect Beken guests on this host via loopback UDP. Requires --wifi-peer ap. "
+        "Use the same base port and node count (2-32), with a unique 1-based ID per guest. "
+        "Example: --udp-lan 24000:4:1 assigns 192.168.1.100 to the first guest.");
+    add(A_LAN_FAULTS, "--udp-lan-faults", 0, K_STORE, T_STR, "MS:DROP:DUP",
+        "Delay received LAN packets by MS guest milliseconds (0-60000), drop every DROPth "
+        "packet and duplicate every DUPth packet. Zero disables each effect.");
     add(A_NET_OUT, "--net-out", 0, K_TRUE, T_STR, 0,
         "Let the device's outgoing DNS/TCP/UDP reach real hosts through "
         "the host's sockets. For Tuya this can reconnect an identity "
@@ -1458,6 +1465,32 @@ int cli_main(int argc, char **argv)
     if (!emu && (!ns.str[A_SNAPSHOT_SAVE].empty() || !ns.str[A_SNAPSHOT_LOAD].empty()))
         return value_error("Snapshots are not implemented by the ESP backend yet.");
 
+    netstack::UdpLanConfig lan;
+    if (ns.given[A_LAN_FAULTS]) {
+        StrList fields = split(ns.str[A_LAN_FAULTS], ":");
+        long long delay, drop, dup;
+        if (!ns.given[A_UDP_LAN] || fields.size() != 3 || !py_int(fields[0], 10, delay)
+            || !py_int(fields[1], 10, drop) || !py_int(fields[2], 10, dup)
+            || delay < 0 || delay > 60000 || drop < 0 || drop > 65535 || dup < 0 || dup > 65535)
+            return value_error("--udp-lan-faults MS:DROP:DUP needs --udp-lan, MS 0-60000, DROP/DUP 0-65535");
+        lan.delay_ms = (int)delay;
+        lan.drop_every = (int)drop;
+        lan.duplicate_every = (int)dup;
+    }
+    if (ns.given[A_UDP_LAN]) {
+        if (!emu || ns.str[A_WIFI_PEER] != "ap" || ns.flag[A_NET_OUT])
+            return value_error("--udp-lan requires a Beken chip and --wifi-peer ap without --net-out");
+        StrList parts = split(ns.str[A_UDP_LAN], ":");
+        long long base, count, node;
+        if (parts.size() != 3 || !py_int(parts[0], 10, base) || !py_int(parts[1], 10, count)
+            || !py_int(parts[2], 10, node) || count < 2 || count > 32 || node < 1 || node > count
+            || base < 1024 || base > 65536 - count)
+            return value_error("bad --udp-lan BASE:COUNT:ID (ports 1024-65535, count 2-32, ID 1-count)");
+        lan.base = (int)base;
+        lan.count = (int)count;
+        lan.node = (int)node;
+    }
+
     if (want_peer) {
         /* The offline TLS peer needs the image's PSK to authenticate its
          * local broker session; --net-out is an opaque relay, so skip it. */
@@ -1487,6 +1520,8 @@ int cli_main(int argc, char **argv)
                                   (int)std::max(-0x7FFFFFFFLL, std::min(ch, 0x7FFFFFFFLL)), mac, ns.str[A_WIFI_PASS],
                                   forwards, ns.flag[A_NET_OUT], ns.str[A_PCAP], ns.list[A_NET_HTTP_GET], mqtt_pubs,
                                   tls_psks, tuya_legacy);
+        if (lan.node && !emu->join_udp_lan(lan))
+            return value_error(strf("cannot bind --udp-lan node on 127.0.0.1:%d", lan.base + lan.node - 1));
         if (ns.given[A_PCAP]) {
             /* the peer opens --pcap itself (Python: open(pcap, "wb") in
              * WifiPeer, an OSError main() does not catch) */

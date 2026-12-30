@@ -21,6 +21,7 @@ class MacHw;
 class WifiPeer;
 struct TxInfo;
 namespace netstack {
+struct UdpLanConfig;
 class NetStack;
 class EthPcap;
 }
@@ -296,6 +297,7 @@ public:
                                const std::string &pcap, const StrList &http_gets,
                                const std::vector<std::pair<std::string, Bytes> > &mqtt_pubs,
                                const std::vector<Bytes> &tls_psks, bool tuya_legacy_identity_psk);
+    bool join_udp_lan(const netstack::UdpLanConfig &cfg);
     void close_network();
     void set_pcap_ip(const std::string &path);
 

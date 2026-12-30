@@ -147,6 +147,11 @@ BekenEmulator *build_emulator(const std::string &dump_path, const BuildOptions &
 }
 
 /* -------------------------------------------------------------- network */
+bool BekenEmulator::join_udp_lan(const netstack::UdpLanConfig &cfg)
+{
+    return wifi_peer_ && wifi_peer_->net && wifi_peer_->net->join_udp_lan(cfg);
+}
+
 void BekenEmulator::close_network()
 {
     if (wifi_peer_) {

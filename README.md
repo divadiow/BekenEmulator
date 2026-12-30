@@ -72,6 +72,34 @@ make check      # build and run module unit tests
 ./bekensim firmwares/OpenBK7231T_QIO_1.18.300_mathDemo.bin --only-uart -key TUYA
 ```
 
+### Shared UDP LAN for Beken guests
+
+Run one process per guest, each with its own flash copy and working directory.
+Configure each guest for the same virtual SSID. For example, append these options
+to the first of four normal Beken firmware commands:
+
+```
+--wifi-peer ap --wifi-ssid OBKlab --udp-lan 24000:4:1 --pcap-ip ip.pcap
+```
+
+Use IDs 2, 3 and 4 in the remaining processes. The format is
+`BASE:COUNT:ID`. Reserve COUNT consecutive loopback UDP ports starting at BASE
+(1024 through 65535, 2 to 32 nodes). Node 1 gets 192.168.1.100 by DHCP,
+node 2 gets .101, and so on. Each AP handles DHCP and proxy ARP locally so
+identical guest MACs work. Use a separate port range for each independent LAN.
+The SSID does not select the LAN. Use unique host ports for any TCP forwards.
+
+The LAN carries unfragmented IPv4 UDP up to 1500 IP bytes, including unicast
+replies, broadcast and multicast. Multicast goes to every other guest, leaving
+group filtering to the firmware. It does not bridge other protocols, model RF
+or synchronise guest clocks. It uses loopback only and excludes `--net-out`.
+
+Optional `--udp-lan-faults 40:5:3` delays incoming LAN traffic on this guest by
+40 guest milliseconds, drops every fifth datagram and duplicates every third
+unless dropped. Zero disables the corresponding effect. Delayed delivery queues
+up to 256 copies per guest. The pattern counts all incoming LAN datagrams,
+so timing differences can change which application messages are affected.
+
 ## Tests
 
 ```sh

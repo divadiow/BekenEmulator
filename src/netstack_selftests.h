@@ -1392,6 +1392,60 @@ static int netstack_selftests_body() {
         sock_close(us);
     }
 
+    nsection("== Shared UDP LAN ==");
+    {
+        StrList log;
+        std::vector<Bytes> rx1, rx2;
+        NetConfig cfg = ns_cfg("020000000001", true);
+        NetStack a(cfg, ns_log, &log), b(cfg, ns_log, &log);
+        ns_wire(a, log, rx1);
+        ns_wire(b, log, rx2);
+        UdpLanConfig lan;
+        lan.node = 1;
+        lan.count = 2;
+        ncheck(!a.join_udp_lan(lan), "reject invalid port range");
+        bool joined = false;
+        for (int i = 0; i < 12 && !joined; ++i) {
+            sock_t probe = udp_bind("127.0.0.1", 0);
+            if (probe == BK_BAD_SOCK) break;
+            lan.base = tcp_bound_port(probe);
+            sock_close(probe);
+            lan.node = 1;
+            if (!a.join_udp_lan(lan)) continue;
+            lan.node = 2;
+            joined = b.join_udp_lan(lan);
+            if (!joined) { sock_close(a.lan_socket_); a.lan_socket_ = BK_BAD_SOCK; }
+        }
+        ncheck(joined, "two APs on adjacent loopback ports");
+        a.link_up(dev_mac);
+        b.link_up(dev_mac);
+        a.device_ip_ = str2ip("192.168.1.100");
+        b.device_ip_ = str2ip("192.168.1.101");
+        Bytes group = udp_packet(a.device_ip_, str2ip("239.255.250.250"), 5000, 4447, "group");
+        a.input(eth_frame(BCAST, dev_mac, ETH_IP, group));
+        for (int i = 0; i < 100 && rx2.empty(); ++i) { sleep_ms(1); b.lan_poll(); }
+        a.lan_poll();
+        ncheck(rx1.empty() && rx2.size() == 1 && rx2[0].substr(14) == group
+               && rx2[0].substr(0, 6) == NSB("\x01\x00\x5e\x7f\xfa\xfa"), "multicast without self echo");
+        Bytes ack = udp_packet(b.device_ip_, a.device_ip_, 4447, 5000, "ack");
+        b.input(eth_frame(b.mac_, dev_mac, ETH_IP, ack));
+        for (int i = 0; i < 100 && rx1.empty(); ++i) { sleep_ms(1); a.lan_poll(); }
+        ncheck(rx1.size() == 1 && rx1[0].substr(14) == ack && rx1[0].substr(0, 6) == dev_mac,
+               "unicast reply preserves addresses and ports with identical guest MACs");
+        b.lan_.delay_ms = 5;
+        b.lan_.duplicate_every = 1;
+        b.lan_.drop_every = 2;
+        Bytes broadcast = udp_packet(a.device_ip_, FF4, 5000, 4447, "broadcast");
+        a.lan_send(group);
+        a.lan_send(broadcast);
+        for (int i = 0; i < 100 && b.lan_received_ < 3; ++i) { sleep_ms(1); b.lan_poll(); }
+        ncheck(rx2.size() == 1 && b.lan_pending_.size() == 2, "drop second, delay and duplicate third");
+        b.now_us_ += 5000;
+        b.lan_poll();
+        ncheck(rx2.size() == 3 && rx2[1] == rx2[2] && rx2[1].substr(14) == broadcast
+               && rx2[1].substr(0, 6) == BCAST, "broadcast delivered twice at deadline");
+    }
+
     printf("\nAll %d netstack self-tests passed.\n", ns_checks);
     return ns_checks;
 }

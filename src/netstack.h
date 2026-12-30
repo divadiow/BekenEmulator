@@ -40,6 +40,12 @@ class HostIO;   /* real sockets on a helper thread (defined in netstack.cpp) */
 class TcpConn;  /* one TCP connection (defined in netstack.cpp) */
 class NetStack;
 
+struct UdpLanConfig {
+    int base, count, node;
+    int delay_ms, drop_every, duplicate_every;
+    UdpLanConfig() : base(0), count(0), node(0), delay_ms(0), drop_every(0), duplicate_every(0) {}
+};
+
 struct NetConfig {
     Bytes mac;
     bool gateway;
@@ -102,6 +108,7 @@ public:
     bool gateway;
     Bytes ip;   /* empty = none */
 
+    bool join_udp_lan(const UdpLanConfig &cfg);
     void input(const Bytes &frame);
     void link_up(const Bytes &device_mac);
     void tick(u64 now_us);
@@ -127,6 +134,15 @@ private:
     Bytes mac_;
     Bytes netmask_;
     bool net_out_;
+    sock_t lan_socket_;
+    UdpLanConfig lan_;
+    struct Delivery { u64 due; Bytes mac, packet; };
+    std::deque<Delivery> lan_pending_;
+    unsigned lan_received_;
+    u64 lan_poll_us_;
+    int lan_host(const Bytes &addr) const;
+    bool lan_send(const Bytes &packet);
+    void lan_poll();
     HostIO *io_;
     u64 now_us_;
     std::map<Bytes, Bytes> arp_;       /* ip -> mac */
