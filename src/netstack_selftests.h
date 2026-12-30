@@ -1419,29 +1419,39 @@ static int netstack_selftests_body() {
         ncheck(joined, "two APs on adjacent loopback ports");
         a.link_up(dev_mac);
         b.link_up(dev_mac);
-        a.device_ip_ = str2ip("192.168.1.100");
-        b.device_ip_ = str2ip("192.168.1.101");
-        Bytes group = udp_packet(a.device_ip_, str2ip("239.255.250.250"), 5000, 4447, "group");
+        Bytes dhcp = udp_packet(Z4, FF4, 68, 67, disc + NSB("\x35\x01\x03\xff"));
+        a.input(eth_frame(BCAST, dev_mac, ETH_IP, dhcp));
+        b.input(eth_frame(BCAST, dev_mac, ETH_IP, dhcp));
+        ncheck(a.device_ip_ == yiaddr && b.device_ip_ == str2ip("192.168.1.101"),
+               "distinct DHCP leases for the same MAC");
+        rx1.clear();
+        rx2.clear();
+        Bytes probe = arp_hdr(1) + dev_mac + Z4 + zeros(6);
+        a.input(eth_frame(BCAST, dev_mac, ETH_ARP, probe + a.device_ip_));
+        ncheck(rx1.empty(), "do not claim the guest's own lease during ARP probing");
+        a.input(eth_frame(BCAST, dev_mac, ETH_ARP, probe + b.device_ip_));
+        ncheck(rx1.size() == 1 && rx1[0].substr(22, 10) == a.mac_ + b.device_ip_, "proxy ARP for peer");
+        rx1.clear();
+        Bytes group = udp_packet(a.device_ip_, str2ip("239.1.2.3"), 5000, 9000, "group");
         a.input(eth_frame(BCAST, dev_mac, ETH_IP, group));
-        for (int i = 0; i < 100 && rx2.empty(); ++i) { sleep_ms(1); b.lan_poll(); }
-        a.lan_poll();
+        for (int i = 0; i < 100 && rx2.empty(); ++i) { sleep_ms(1); b.tick(b.now_us_ + 1000); }
+        a.tick(a.now_us_ + 1000);
         ncheck(rx1.empty() && rx2.size() == 1 && rx2[0].substr(14) == group
-               && rx2[0].substr(0, 6) == NSB("\x01\x00\x5e\x7f\xfa\xfa"), "multicast without self echo");
-        Bytes ack = udp_packet(b.device_ip_, a.device_ip_, 4447, 5000, "ack");
+               && rx2[0].substr(0, 6) == NSB("\x01\x00\x5e\x01\x02\x03"), "multicast without self echo");
+        Bytes ack = udp_packet(b.device_ip_, a.device_ip_, 9000, 5000, "ack");
         b.input(eth_frame(b.mac_, dev_mac, ETH_IP, ack));
-        for (int i = 0; i < 100 && rx1.empty(); ++i) { sleep_ms(1); a.lan_poll(); }
+        for (int i = 0; i < 100 && rx1.empty(); ++i) { sleep_ms(1); a.tick(a.now_us_ + 1000); }
         ncheck(rx1.size() == 1 && rx1[0].substr(14) == ack && rx1[0].substr(0, 6) == dev_mac,
                "unicast reply preserves addresses and ports with identical guest MACs");
         b.lan_.delay_ms = 5;
         b.lan_.duplicate_every = 1;
         b.lan_.drop_every = 2;
-        Bytes broadcast = udp_packet(a.device_ip_, FF4, 5000, 4447, "broadcast");
+        Bytes broadcast = udp_packet(a.device_ip_, FF4, 5000, 9000, "broadcast");
         a.lan_send(group);
         a.lan_send(broadcast);
-        for (int i = 0; i < 100 && b.lan_received_ < 3; ++i) { sleep_ms(1); b.lan_poll(); }
+        for (int i = 0; i < 100 && b.lan_received_ < 3; ++i) { sleep_ms(1); b.tick(b.now_us_ + 1000); }
         ncheck(rx2.size() == 1 && b.lan_pending_.size() == 2, "drop second, delay and duplicate third");
-        b.now_us_ += 5000;
-        b.lan_poll();
+        b.tick(b.now_us_ + 5000);
         ncheck(rx2.size() == 3 && rx2[1] == rx2[2] && rx2[1].substr(14) == broadcast
                && rx2[1].substr(0, 6) == BCAST, "broadcast delivered twice at deadline");
     }

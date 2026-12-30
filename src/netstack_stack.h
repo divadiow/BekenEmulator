@@ -127,7 +127,10 @@ void NetStack::arp_in(const Bytes &p, const Bytes &src_mac) {
     if (op == 1 && !ip.empty() && tpa == ip) {
         Bytes reply = be16(1) + be16(ETH_IP) + (char)6 + (char)4 + be16(2) + mac_ + ip + sha + spa;
         send_eth(sha, ETH_ARP, reply);
-    } else if (op == 1 && gateway && tpa != spa && (!local(tpa) || lan_host(tpa) >= 0)) {
+    } else if (op == 1 && gateway && tpa != spa) {
+        // Claim peer addresses only. DHCP clients may probe their own lease from 0.0.0.0.
+        int peer = lan_host(tpa);
+        if (local(tpa) && (peer < 0 || peer == lan_.node - 1)) return;
         Bytes reply = be16(1) + be16(ETH_IP) + (char)6 + (char)4 + be16(2) + mac_ + tpa + sha + spa;
         send_eth(sha, ETH_ARP, reply);
     }

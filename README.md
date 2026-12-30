@@ -74,12 +74,22 @@ make check      # build and run module unit tests
 
 ### Shared UDP LAN for Beken guests
 
+Run `python tests/udp_lan.py` (Python 3.8+) or `bats\test_udp_lan.bat` after
+building the CLI. This checks invalid options and runs two copies of the
+bundled station firmware on ports 24000 and 24001. Each sends an NTP request
+to the other. The test checks both receiving captures. Neither guest serves
+time, so NTP timeouts are expected.
+
+On Windows, `bats\run_udp_lan.bat` opens the same pair in separate consoles.
+Close both before running the automated test. Captures remain in
+`scratch\udp-1` and `scratch\udp-2` as `ip.pcap`.
+
 Run one process per guest, each with its own flash copy and working directory.
 Configure each guest for the same virtual SSID. For example, append these options
 to the first of four normal Beken firmware commands:
 
 ```
---wifi-peer ap --wifi-ssid OBKlab --udp-lan 24000:4:1 --pcap-ip ip.pcap
+--wifi-peer ap --wifi-ssid BekenSim --udp-lan 24000:4:1 --pcap-ip ip.pcap
 ```
 
 Use IDs 2, 3 and 4 in the remaining processes. The format is
