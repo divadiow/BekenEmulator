@@ -505,7 +505,11 @@ bool BekenEmulator::skip_idle(u64 step)
         return true;
     if (exc_epoch_ != epoch)
         return false;
-    u64 left = IDLE_MAX_SKIP;
+    // Let the guest run between idle advances when BLE can interrupt.
+    // A long series of skipped chunks can otherwise lock the guest to
+    // the same point in each SDK tick during radio startup.
+    bool radio = blecore_ && (state.icu_int_enable & (3u << 29));
+    u64 left = radio && ble_idle_limit_ ? std::min(ble_idle_limit_, IDLE_MAX_SKIP) : IDLE_MAX_SKIP;
     while (left > 0) {
         u64 n = 1;
         if (fast_tick_idle()) {

@@ -77,6 +77,11 @@ BK7231U, BK7231N and BK7238. The fixed SDK tick stays active. This is experiment
 because some stock firmware also needs PWM interrupts and timer counter readback
 when its callbacks run. BK7252-family timers are always scheduled.
 
+Set `EMU_BLE_IDLE_LIMIT=1` to give the CPU another turn after one skipped
+chunk while the BLE core interrupt lines are enabled. Larger positive values
+allow longer bursts up to the usual limit. Unset or zero keeps normal idle
+skipping. Use `EMU_IDLE_SKIP=0` as the control with no skips.
+
 ## Tests
 
 ```sh

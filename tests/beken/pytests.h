@@ -26,6 +26,7 @@ int timers_tests();
 
 struct PyTestAccess {
     typedef BekenEmulator E;
+    static void skip_idle(E &e, u64 step) { e.skip_idle(step); }
     /* GPIO glue */
     static int gpio_pin_at(E &e, u32 address) { return e.gpio_pin_at(address); }
     static void apply_gpio_events(E &e) { e.apply_gpio_events(); }

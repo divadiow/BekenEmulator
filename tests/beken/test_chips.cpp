@@ -122,6 +122,26 @@ static bool test_default_chip()
     return true;
 }
 
+static bool test_ble_idle_limit()
+{
+    std::string saved = env_get("EMU_BLE_IDLE_LIMIT");
+    env_set("EMU_BLE_IDLE_LIMIT", "2");
+    BekenEmulator *emu = make_emu("BK7231N", 1);
+    env_set("EMU_BLE_IDLE_LIMIT", saved.empty() ? 0 : saved.c_str());
+    emu->setup();
+    emu->state.icu_global_int_en = 0;
+    emu->state.icu_int_enable = 1u << 29;
+    u64 before = emu->state.insn_count;
+    A::skip_idle(*emu, 100);
+    PT_CHECK(emu->state.insn_count - before == 200, "BLE idle burst bounded");
+    emu->state.icu_int_enable = 0;
+    before = emu->state.insn_count;
+    A::skip_idle(*emu, 100);
+    PT_CHECK(emu->state.insn_count - before > 200, "normal skip with BLE interrupts masked");
+    delete emu;
+    return true;
+}
+
 static bool test_ble_selection()
 {
     for (int i = 0; i < 6; i++) {
@@ -361,6 +381,7 @@ int chips_tests()
         {"test_name_matches_key", test_name_matches_key},
         {"test_emulator_identity", test_emulator_identity},
         {"test_default_chip", test_default_chip},
+        {"test_ble_idle_limit", test_ble_idle_limit},
         {"test_ble_selection", test_ble_selection},
         {"test_gpio_pins", test_gpio_pins},
         {"test_periph_pin_layout", test_periph_pin_layout},
