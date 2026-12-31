@@ -535,7 +535,26 @@ static bool initial_output_matches(const TestCase &tc, const periph::DecodedStat
 
 /* ------------------------------------------------------- run_test state */
 /* Shared between the reading loop and the http_probe thread (Python's lock). */
+// These builds update the advertising and scan-response data again after
+// the boot markers. Keep the original GPIO snapshot and check the later
+// command completions independently.
+static int ble_update_count(const TestCase &tc)
+{
+    if (!tc.n_pins)
+        return 0;
+    if (strcmp(tc.binary, "firmwares/BK7238_Zengge_ZJ21412_BP101_RGBCCT_Bulb.bin") == 0)
+        return 4;
+    if (strcmp(tc.binary, "firmwares/BK7238_Zengge_ZJ21413_Symphony_USB_SPI_LED.bin") == 0)
+        return 3;
+    if (strcmp(tc.binary, "firmwares/BK7238_Zengge_Ceiling_Light_W43-M5_V1.2.bin") == 0 ||
+        strcmp(tc.binary, "firmwares/BK7238_Zengge_Ledytech_XGD-NZ-002_WB43-M5_V1.1.bin") == 0)
+        return 2;
+    return 0;
+}
+
 struct RunShared {
+    int updates, adv_ok, scan_ok;
+    bool update_failed;
     Mutex lock;
     std::string output;                         /* "".join(lines) */
     std::vector<std::pair<std::string, int> > reqs;
@@ -550,7 +569,8 @@ struct RunShared {
     StrList assert_lines;
     StrList uart1;
     long long insns;
-    RunShared() : remaining(0), track_batches(false), has_periph_exp(false), have_assert(false), insns(-1) {}
+    RunShared() : updates(0), adv_ok(0), scan_ok(0), update_failed(false), remaining(0), track_batches(false),
+                  has_periph_exp(false), have_assert(false), insns(-1) {}
 
     /* caller holds lock */
     void complete_periph_boundary()
@@ -568,6 +588,18 @@ struct RunShared {
     {
         ScopedLock lk(lock);
         output += line;
+        if (updates && contains(line, "gapm_cmp_evt_handler")) {
+            bool adv = contains(line, "operation:0x69,");
+            bool scan = contains(line, "operation:0x6a,");
+            if (adv || scan) {
+                if (!contains(line, "status:0x0"))
+                    update_failed = true;
+                else if (adv)
+                    ++adv_ok;
+                else
+                    ++scan_ok;
+            }
+        }
         for (size_t k = 0; k < reqs.size(); k++) {
             if (done[k])
                 continue;
@@ -732,6 +764,7 @@ static CaseOut run_test(const Runner &R, const TestCase &tc)
     }
 
     RunShared *sh = new RunShared();
+    sh->updates = ble_update_count(tc);
     sh->reqs = parse_expected(tc);
     sh->counts.assign(sh->reqs.size(), 0);
     sh->done.assign(sh->reqs.size(), false);
@@ -823,7 +856,8 @@ static CaseOut run_test(const Runner &R, const TestCase &tc)
         bool done;
         {
             ScopedLock lk(sh->lock);
-            done = sh->remaining == 0 && (!sh->has_periph_exp || sh->have_assert);
+            done = sh->remaining == 0 && (!sh->has_periph_exp || sh->have_assert) &&
+                   (sh->update_failed || (sh->adv_ok >= sh->updates && sh->scan_ok >= sh->updates));
         }
         bool exited = !proc.running();
         if (done) {
@@ -909,6 +943,11 @@ static CaseOut run_test(const Runner &R, const TestCase &tc)
             all_passed = false;
         }
     }
+    if (sh->updates && !record_check(o, checks, "BLE advertising and scan response updates",
+            !sh->update_failed && sh->adv_ok >= sh->updates && sh->scan_ok >= sh->updates,
+            strf("%d advertising, %d scan response, need %d each%s", sh->adv_ok, sh->scan_ok,
+                 sh->updates, sh->update_failed ? ", command failed" : "")))
+        all_passed = false;
     for (int k = 0; k < tc.n_unexpected; k++) {
         int actual = (int)count_sub(output, tc.unexpected[k]);
         if (!record_check(o, checks, std::string("absent: '") + tc.unexpected[k] + "'", actual == 0,
