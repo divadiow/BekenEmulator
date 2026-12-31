@@ -52,6 +52,7 @@ struct PyTestAccess {
     }
     static int gdma_channel(E &e, u32 offset) { return e.gdma_channel(offset); }
     static void pacing(E &e) { e.pacing(); }
+    static void skip_idle(E &e, u64 step) { e.skip_idle(step); }
     static bool next_timer_due(E &e, const SimState &state, u64 &due)
     {
         due = e.next_timer_due(state);

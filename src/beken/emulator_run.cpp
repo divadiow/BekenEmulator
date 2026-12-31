@@ -529,6 +529,19 @@ bool BekenEmulator::skip_idle(u64 step)
     if (exc_epoch_ != epoch)
         return false;
     u64 left = IDLE_MAX_SKIP;
+    // Yield on crossing a scheduled BLE wake. If the next radio poll
+    // is less than one chunk later, stop exactly at wake so rounding
+    // cannot deliver the interrupt before the guest runs again.
+    u64 stop_at = 0;
+    if (blecore_ && (state.icu_int_enable & (1u << 29)) && blecore_->sleeping()) {
+        u64 wake = blecore_->wake_at();
+        if (wake > state.insn_count) {
+            left = std::min(left, 1 + (wake - state.insn_count - 1) / step);
+            u64 poll = state.last_slow + SLOW_TICK_INSNS;
+            if (wake < poll && poll - wake < step)
+                stop_at = wake;
+        }
+    }
     while (left > 0) {
         u64 n = 1;
         if (fast_tick_idle()) {
@@ -546,6 +559,8 @@ bool BekenEmulator::skip_idle(u64 step)
                 n = left;
         }
         state.insn_count += step * n;
+        if (stop_at && state.insn_count > stop_at)
+            state.insn_count = stop_at;
         left -= n;
         idle_chunks_skipped_ += n;
         pacing();

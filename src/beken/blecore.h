@@ -31,6 +31,8 @@ public:
     void write(u32 address, u32 value, u64 insns);
     /* tick: returns core_irq / ble_irq level flags */
     void tick(u64 insns, bool &core_irq, bool &ble_irq);
+    bool sleeping() const { return sleeping_; }
+    u64 wake_at() const { return wake_at_; }
 
     u32 window;
     std::string layout;
@@ -52,7 +54,6 @@ public:
 
     /* expose a few internals the self-tests read */
     bool raw_core_has(u32 bit) const { return (raw_core_ & bit) != 0; }
-    u64 wake_at() const { return wake_at_; }
     u64 max_sleep_insns() const { return max_sleep_insns_; }
     u64 insns_per_lp_cycle() const { return insns_per_lp_cycle_; }
     u32 raw_core_value() const { return raw_core_; }

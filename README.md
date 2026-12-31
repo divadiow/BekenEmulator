@@ -72,6 +72,11 @@ make check      # build and run module unit tests
 ./bekensim firmwares/OpenBK7231T_QIO_1.18.300_mathDemo.bin --only-uart -key TUYA
 ```
 
+With the BLE core interrupt enabled, idle skips stop within one CPU chunk
+of a scheduled radio wake. If the wake falls less than one chunk before
+the next radio poll, the skip stops at the wake itself. Interrupt delivery
+still uses the regular 2 ms poll. Set `EMU_IDLE_SKIP=0` to disable idle skipping.
+
 Timers 0–2 run from the 26 MHz bank on BK7231, BK7231U, BK7231N and BK7238.
 The fixed SDK tick stays active. Set `EMU_V1_TIMERS=0` to disable the new
 scheduling and PWM handling. The split PWM block approximates period

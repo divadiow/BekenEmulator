@@ -122,6 +122,50 @@ static bool test_default_chip()
     return true;
 }
 
+static bool test_ble_wake_limits_idle_skip()
+{
+    const char *names[] = {"BK7231N", "BK7238"};
+    const u32 core_irq = 1u << 29;
+    const u32 intcntl1 = 0x00900018, sleep_ctl = 0x00900030, wake_cycles = 0x00900034;
+    for (int i = 0; i < 2; ++i) {
+        BekenEmulator *emu = make_emu(names[i]);
+        emu->setup();
+        emu->state.icu_global_int_en = 0; // inspect pending lines without executing an ISR
+        emu->state.icu_int_enable = core_irq;
+        BleCore *core = A::blecore(*emu);
+        emu->mmio_write(intcntl1, 4, 2); // SLPINT
+        emu->mmio_write(wake_cycles, 4, 12);
+        emu->mmio_write(sleep_ctl, 4, 4); // DEEP_SLEEP_ON
+        PT_CHECK(core && core->sleeping() && core->wake_at() == 1824, "12 low-power cycles");
+        A::skip_idle(*emu, 1000);
+        PT_CHECK(emu->state.insn_count == 2000, "return at first chunk boundary after BLE wake");
+        PT_CHECK(core->sleeping() && !(emu->state.pending_irqs & core_irq), "no early radio interrupt");
+        emu->state.insn_count += 2000; // two more idle CPU chunks
+        A::skip_idle(*emu, 1000);
+        PT_CHECK(emu->state.insn_count >= SLOW_TICK_INSNS, "past wake does not stall idle advances");
+        PT_CHECK(!core->sleeping() && (emu->state.pending_irqs & core_irq), "normal BLE poll delivers wake");
+        A::skip_idle(*emu, 1000);
+        PT_CHECK(emu->state.insn_count > SLOW_TICK_INSNS + 2000, "completed wake does not limit skips");
+        // A second wake falls just before the next radio poll.
+        emu->state.last_slow = emu->state.insn_count - (SLOW_TICK_INSNS - 2500);
+        emu->mmio_write(sleep_ctl, 4, 4);
+        u64 start = emu->state.insn_count;
+        A::skip_idle(*emu, 1000);
+        PT_CHECK(emu->state.insn_count == start + 1824, "stop at wake before a close poll");
+        PT_CHECK(core->sleeping(), "guest gets a turn before the next poll");
+        emu->state.insn_count += 1000;
+        A::pacing(*emu);
+        PT_CHECK(!core->sleeping(), "regular poll processes the second wake");
+        emu->state.icu_int_enable = 0;
+        emu->mmio_write(sleep_ctl, 4, 4);
+        u64 before = emu->state.insn_count;
+        A::skip_idle(*emu, 1000);
+        PT_CHECK(emu->state.insn_count > before + 2000, "masked core IRQ does not limit skips");
+        delete emu;
+    }
+    return true;
+}
+
 static bool test_ble_selection()
 {
     for (int i = 0; i < 6; i++) {
@@ -361,6 +405,7 @@ int chips_tests()
         {"test_name_matches_key", test_name_matches_key},
         {"test_emulator_identity", test_emulator_identity},
         {"test_default_chip", test_default_chip},
+        {"test_ble_wake_limits_idle_skip", test_ble_wake_limits_idle_skip},
         {"test_ble_selection", test_ble_selection},
         {"test_gpio_pins", test_gpio_pins},
         {"test_periph_pin_layout", test_periph_pin_layout},
