@@ -60,6 +60,17 @@ struct TestCase {
     const char *description; /* DESCRIPTIONS[name], "" when none */
 };
 
+// A timer-driven output can change between initialisation and the last
+// boot marker. The original expectations describe its initial state.
+struct OutputChange {
+    const PwmWant *pwm;
+    const PinWant *pins;
+    int channel;
+    int final_value;
+    unsigned disabled;
+};
+const OutputChange *output_change(const TestCase &tc);
+
 extern TestCase *g_cases;
 extern int g_case_count;
 

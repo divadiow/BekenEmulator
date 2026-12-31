@@ -332,7 +332,18 @@ void BekenEmulator::pacing_inner()
         if ((state.icu_int_enable & (1u << 9)) && !state.pwmn_seen) {
             std::map<u32, u32>::const_iterator pit = state.pwm_regs.find(0);
             u32 pwm_ctl = pit != state.pwm_regs.end() ? pit->second : 0;
-            state.pwm_status |= old_pwm_timer_status_mask(pwm_ctl);
+            if (schedule_fast_timers_ && chip->is_timer_v1() && state.pwm_regs.count(0x80)) {
+                // On these profiles offset zero is Timer 0. The original
+                // PWM block starts at +0x80. Approximate a period event
+                // per slow tick for channels with enable and IRQ set.
+                pit = state.pwm_regs.find(0x80);
+                if (pit != state.pwm_regs.end())
+                    for (int ch = 0; ch < 6; ++ch)
+                        if (((pit->second >> (4 * ch)) & 3) == 3)
+                            state.pwm_status |= 1u << ch;
+            } else {
+                state.pwm_status |= old_pwm_timer_status_mask(pwm_ctl);
+            }
         }
         if ((state.icu_int_enable & (1u << 8)) && chip->is_timer_v1()) {
             if (chip->bktimer_v2)

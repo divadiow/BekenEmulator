@@ -169,17 +169,17 @@ static bool test_v1_fast_bank()
     const char *names[] = {"BK7231", "BK7231U", "BK7231N", "BK7238"};
     for (int i = 0; i < 4; ++i) {
         std::string saved = env_get("EMU_V1_TIMERS");
-        env_set("EMU_V1_TIMERS", 0);
+        env_set("EMU_V1_TIMERS", "0");
         BekenEmulator *legacy = make_emu(names[i]);
-        env_set("EMU_V1_TIMERS", "1");
+        env_set("EMU_V1_TIMERS", 0);
         BekenEmulator *emu = make_emu(names[i]);
         env_set("EMU_V1_TIMERS", saved.empty() ? 0 : saved.c_str());
         wr(*legacy, BANK0_COUNTER, 26000);
         wr(*legacy, BANK0_CTL, 1);
         step(*legacy, SECOND / 500);
         u64 next = 0;
-        PT_CHECK(!A::next_timer_due(*legacy, legacy->state, next), "v1 timers opt in");
-        PT_CHECK(!(ctl_of(*legacy, 0) & STATUS0), "no default fast tick");
+        PT_CHECK(!A::next_timer_due(*legacy, legacy->state, next), "v1 timers disabled");
+        PT_CHECK(!(ctl_of(*legacy, 0) & STATUS0), "no fast tick when disabled");
         legacy->state.hw_timer_due[0] = legacy->state.insn_count + 1;
         PT_CHECK(!A::next_timer_due(*legacy, legacy->state, next), "ignore restored deadline when off");
         step(*legacy, 1);
@@ -203,6 +203,31 @@ static bool test_v1_fast_bank()
         }
         delete emu;
     }
+    return true;
+}
+
+static bool test_pwm_and_timer_readback()
+{
+    std::string saved = env_get("EMU_V1_TIMERS");
+    env_set("EMU_V1_TIMERS", 0);
+    BekenEmulator *emu = make_emu("BK7231");
+    env_set("EMU_V1_TIMERS", saved.empty() ? 0 : saved.c_str());
+    emu->state.icu_int_enable |= 1u << 9;
+    wr(*emu, BANK0_COUNTER + 4, 52000);
+    wr(*emu, BANK0_CTL, 2 | 8);
+    step(*emu, 5000);
+    wr(*emu, BANK0_COUNTER + 0x10, 3);
+    PT_CHECK(emu->memory().phys_read(BANK0_COUNTER + 0x14, 4) == 13000, "divider-aware counter latch");
+    wr(*emu, BANK0_COUNTER + 0x80, 0x310);
+    step(*emu, SLOW_TICK_INSNS);
+    PT_CHECK((emu->state.pwm_status & 63) == 4, "only PWM2 requests IRQ");
+    PT_CHECK(emu->state.pending_irqs & (1u << 9), "PWM ICU line");
+    wr(*emu, BANK0_COUNTER + 0x84, 4);
+    step(*emu, 1);
+    PT_CHECK(!(emu->state.pending_irqs & (1u << 9)), "PWM acknowledgement");
+    emu->mmio_read(BANK0_COUNTER + 4, 4);
+    PT_CHECK(emu->memory().phys_read(BANK0_COUNTER + 4, 4) == 52000, "PWM ack preserves timer 1");
+    delete emu;
     return true;
 }
 
@@ -238,6 +263,7 @@ int timers_tests()
         {"test_acknowledged_status_drops_the_interrupt", test_acknowledged_status_drops_the_interrupt},
         {"test_next_timer_due_bounds_idle_skipping", test_next_timer_due_bounds_idle_skipping},
         {"test_v1_fast_bank", test_v1_fast_bank},
+        {"test_pwm_and_timer_readback", test_pwm_and_timer_readback},
         {"test_other_chips_keep_the_fixed_tick", test_other_chips_keep_the_fixed_tick},
     };
     int n = (int)(sizeof(tests) / sizeof(tests[0]));

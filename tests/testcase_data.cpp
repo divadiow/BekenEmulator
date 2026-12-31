@@ -370,6 +370,23 @@ static const char *const c119_tags[] = {"BLE","BLE core","FIQ"};
 static const char *const c120_args[] = {"--only-uart","-chip","BK7238"};
 static const ExpectStr c120_exp[] = {{"power on",1,0},{"[BLE_ADV] EM 0x0040e480 +0x0a54 (13 bytes): 02 01 06 09 09 57 46 32 34 2d 42 4c 45",1,0},{"[BLE_ADV]   Complete Name",1,0},{"WF24-BLE",1,0}};
 static const PinWant c120_pins[] = {{0,120},{1,120},{6,0},{10,120},{11,120},{26,0}};
+const OutputChange *output_change(const TestCase &tc)
+{
+    static const OutputChange changes[] = {
+        {c69_pwm, 0, 2, 43333, 0},
+        {c70_pwm, 0, 3, 26000, 0},
+        {c71_pwm, 0, 3, 2600, (1u << 1) | (1u << 4) | (1u << 5)},
+        {c72_pwm, 0, 5, 5200, 0},
+        {c73_pwm, 0, 2, 1625, 0},
+        {0, c120_pins, 26, 2, 0}
+    };
+    for (unsigned i = 0; i < sizeof(changes) / sizeof(changes[0]); ++i)
+        if ((changes[i].pwm && tc.pwm == changes[i].pwm) ||
+            (changes[i].pins && tc.pins == changes[i].pins))
+            return &changes[i];
+    return 0;
+}
+
 static const char *const c120_tags[] = {"BLE","BLE core","FIQ"};
 static const char *const c121_args[] = {"--only-uart","-chip","BK7238"};
 static const ExpectStr c121_exp[] = {{"SDK Rev: 3.0.70 c063598",1,0},{"chip id=7238 device id=21128000",1,0},{"bulid time 20240425",1,0},{"light version 4.16.0(2)",1,0},{"|MID-> AK001-ZJ21412",1,0},{"--------BP5758D rgbwc_ele 8 8 8 30 30",1,0},{"|OS->8.43.0(4)",1,0},{"|FW->35_243_20240425_ZG-BK38-BP101",1,0},{"I(APP:PWRRCD) store index 23",1,0},{"calibration_main over",1,0},{"I(PORT) adv_name_get IOTWF46D",1,0},{"[BLE_ADV]   Service Data               00 5a 4c 07 00 00 00 00 00 00 00 35 ..  .ZL........5....  uuid=0x5A00",1,0}};

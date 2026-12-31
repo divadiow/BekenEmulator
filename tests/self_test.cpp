@@ -871,15 +871,47 @@ static CaseOut run_test(const Runner &R, const TestCase &tc)
     bool snapshot_captured = !sh->has_periph_exp || have_assert;
     o.periph_used = have_assert ? assert_lines : periph_lines;
     periph::DecodedState pd;
+    std::map<u32, u32> final_pwm;
     {
         std::map<int, u32> gpio;
+        periph::parse_lines(o.periph_used, gpio, final_pwm);
+        pd = periph::decode_state(gpio, final_pwm, test_chip, 0, 0, 0, 0, 0, 0, 0);
+    }
+    const OutputChange *change = env_get("EMU_V1_TIMERS") != "0" ? output_change(tc) : 0;
+    if (change) {
+        // Require the entire original initial state before checking the
+        // final driven output. Only examine events up to the assertion.
+        std::map<int, u32> gpio;
         std::map<u32, u32> pwm;
-        periph::parse_lines(o.periph_used, gpio, pwm);
-        pd = periph::decode_state(gpio, pwm, test_chip, 0, 0, 0, 0, 0, 0, 0);
+        bool initial = false;
+        for (size_t n = 0; n < o.periph_used.size() && !initial; ++n) {
+            periph::parse_lines(StrList(1, o.periph_used[n]), gpio, pwm);
+            if (change->pins) {
+                initial = gpio.count(change->channel) && gpio[change->channel] == 0;
+                continue;
+            }
+            periph::DecodedState d = periph::decode_state(gpio, pwm, test_chip, 0, 0, 0, 0, 0, 0, 0);
+            int matched = 0;
+            for (int k = 0; k < tc.n_pwm; ++k) {
+                const PwmWant &w = tc.pwm[k];
+                for (size_t j = 0; j < d.pwm_channels.size(); ++j) {
+                    const periph::PwmChan &c = d.pwm_channels[j];
+                    if (c.ch == w.ch && c.period == (u32)w.period && c.has_duty && c.duty == (u32)w.duty) {
+                        ++matched;
+                        break;
+                    }
+                }
+            }
+            initial = matched == tc.n_pwm;
+        }
+        if (!record_check(o, checks, "Initial output before timer update", initial, ""))
+            all_passed = false;
     }
     for (int i = 0; i < tc.n_pins; i++) {
         int pin = tc.pins[i].pin, want = tc.pins[i].want;
         std::map<int, u32>::const_iterator it = pd.raw.find(pin);
+        if (change && change->pins && pin == change->channel)
+            want = change->final_value;
         bool got_any = pd.present && it != pd.raw.end();
         bool ok = snapshot_captured && pd.present && (want < 0 ? !got_any : (got_any && (long long)it->second == want));
         std::string label = want < 0 ? strf("GPIO P%d untouched", pin) : strf("GPIO P%d config = 0x%02X", pin, want);
@@ -897,6 +929,16 @@ static CaseOut run_test(const Runner &R, const TestCase &tc)
         for (size_t j = 0; j < pd.pwm_channels.size(); j++)
             if (pd.pwm_channels[j].ch == ch)
                 got = &pd.pwm_channels[j]; /* dict: the last one wins */
+        if (change && (change->disabled & (1u << ch))) {
+            u32 ctrl = 0x100 + (ch / 2) * 0x40;
+            bool off = snapshot_captured && !got && final_pwm.count(ctrl)
+                       && !(final_pwm[ctrl] & (8u << (8 * (ch % 2))));
+            if (!record_check(o, checks, strf("PWM%d disabled after ramp", ch), off, ""))
+                all_passed = false;
+            continue;
+        }
+        if (change && change->pwm && ch == change->channel)
+            want_duty = change->final_value;
         bool ok = snapshot_captured && got && (long long)got->period == want_period
                   && (want_duty < 0 || (got->has_duty && (long long)got->duty == want_duty));
         std::string label = want_duty < 0

@@ -726,7 +726,22 @@ void BekenEmulator::mmio_write_regs(u32 address, int size, u32 value)
         } else if (address == 0x00802B1C)
             state.audio_dac_writes++;
     }
-    if (address == 0x00802A04) {
+    // Latch the selected 26 MHz counter on a read request. The read
+    // hook already clears the request bit. 26 MHz / 5 MHz = 26 / 5.
+    if (schedule_fast_timers_ && chip->is_timer_v1() && address == 0x00802A10 && (value & 1)) {
+        unsigned idx = (value >> 1) & 3;
+        u32 count = 0;
+        if (idx < 3 && state.hw_timer_due[idx]) {
+            u64 period = timer_period(state, idx);
+            u64 elapsed = (state.insn_count + period - state.hw_timer_due[idx]) % period;
+            u32 divider = 1 + ((state.timer0_2_ctl >> 3) & 15);
+            count = (u32)(elapsed * 26 / (5 * divider));
+        }
+        mem_.phys_write(0x00802A14, 4, count);
+    }
+    if (schedule_fast_timers_ && chip->is_timer_v1() && !state.pwmn_seen && address == 0x00802A84)
+        state.pwm_status &= ~(value & 0x3Fu);
+    if (address == 0x00802A04 && !(schedule_fast_timers_ && chip->is_timer_v1() && (state.pwm_regs.count(0x80) || state.timer0_2_ctl))) {
         u32 w1c = value & 0x3F;
         state.pwm_status = (state.pwm_status & ~0x3Fu) | (value & ~0x3Fu);
         state.pwm_status &= ~w1c;

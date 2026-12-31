@@ -207,7 +207,10 @@ void BekenEmulator::mmio_read(u32 address, int size)
     if (has_extended_gpio && address == GPIO_INTLV3) { W(address, state.gpio_hw.read_mode_word(32, 8)); return; }
     if (has_extended_gpio && address == GPIO_INTSTA2) { W(address, (u32)((state.gpio_hw.int_status >> 32) & 0xFF)); return; }
 
-    if (address == 0x00802A04) { W(address, state.pwm_status); return; }
+    if (schedule_fast_timers_ && chip->is_timer_v1() && (state.pwm_regs.count(0x80) || state.timer0_2_ctl)) {
+        if (address == 0x00802A04) { W(address, state.hw_timer_counter[1]); return; }
+        if (!state.pwmn_seen && address == 0x00802A84) { W(address, state.pwm_status & 0x3Fu); return; }
+    } else if (address == 0x00802A04) { W(address, state.pwm_status); return; }
     if ((address == PWMN_BASE + 0x24 || address == PWMN_BASE + 0x64 || address == PWMN_BASE + 0xA4) && has_pwm_new) {
         u32 cur = mem_.phys_read(address, 4);
         W(address, cur & ~0x3u);
