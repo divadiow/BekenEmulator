@@ -24,7 +24,7 @@ StrList chip_family_names()
 
 SimState::SimState()
     : icu_int_enable(0), icu_global_int_en(0), pending_irqs(0), uart1_int_enable(0), uart2_int_enable(0),
-      insn_count(0), pwm_status(0), timer0_2_ctl(0), timer3_5_ctl(0), efuse_ctrl(0), saradc_cfg(0),
+      insn_count(0), pwm_status(0), timer0_2_ctl(0), timer3_5_ctl(0), efuse_ctrl(0), last_sdk(0), saradc_cfg(0),
       saradc_cfg2(0), saradc_state_reg(0), saradc_pending(0), saradc_channel(-1), saradc_last_raw(-1),
       saradc_conversions(0), saradc_reads(0), last_pc(0), last_slow(0), last_fast(0), last_emit(0), gpio_hw(32),
       i2c_last_pin(-1), bl0942_polls(0), bl0942_active(false), uart1_tx_prev(-1), uart_at_line_start(true), last_uart_insn(0),
@@ -193,6 +193,7 @@ BekenEmulator::BekenEmulator(const Bytes &raw_flash, const Bytes &bootloader, co
     // Some v1 firmware also needs PWM interrupts and counter readback once
     // timer callbacks run. Keep the new scheduling opt-in on those models.
     schedule_fast_timers_ = chip->is_timer_v2() || env_get("EMU_V1_TIMERS") == "1";
+    sdk_phase_ = chip->is_timer_v1() && env_get("EMU_SDK_PHASE") == "1";
     idle_skip_ = env_get("EMU_IDLE_SKIP") != "0";
     idle_chunks_skipped_ = chunks_run_ = 0;
     exc_epoch_ = 0;

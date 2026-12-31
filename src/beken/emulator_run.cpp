@@ -270,7 +270,8 @@ void BekenEmulator::pacing_inner()
     apply_gpio_events();
     sync_gpio_irq();
 
-    if (state.insn_count - state.last_slow >= SLOW_TICK_INSNS) {
+    bool poll = state.insn_count - state.last_slow >= SLOW_TICK_INSNS;
+    if (poll) {
         state.last_slow = state.insn_count;
         if (!state.uart_at_line_start)
             out_flush();
@@ -334,12 +335,6 @@ void BekenEmulator::pacing_inner()
             u32 pwm_ctl = pit != state.pwm_regs.end() ? pit->second : 0;
             state.pwm_status |= old_pwm_timer_status_mask(pwm_ctl);
         }
-        if ((state.icu_int_enable & (1u << 8)) && chip->is_timer_v1()) {
-            if (chip->bktimer_v2)
-                state.timer3_5_ctl |= (((state.timer3_5_ctl & 0x7) ? (state.timer3_5_ctl & 0x7) : 0x1) << 7);
-            else
-                state.timer3_5_ctl |= (1u << 7);
-        }
         if (chip->has_audio() && (state.icu_int_enable & (1u << 10)) && (state.audio_fifo_conf & 0x3C)) {
             state.audio_dac_writes = 0;
             state.pending_irqs |= (1u << 10);
@@ -362,6 +357,18 @@ void BekenEmulator::pacing_inner()
         }
     }
 
+    // Advance from the device clock grid independently of peripheral
+    // polling. Missed ticks coalesce into one pending status bit.
+    if (sdk_phase_ ? state.insn_count - state.last_sdk >= SLOW_TICK_INSNS : poll) {
+        if (sdk_phase_)
+            state.last_sdk = state.insn_count - state.insn_count % SLOW_TICK_INSNS;
+        if ((state.icu_int_enable & (1u << 8)) && chip->is_timer_v1()) {
+            if (chip->bktimer_v2)
+                state.timer3_5_ctl |= (((state.timer3_5_ctl & 0x7) ? (state.timer3_5_ctl & 0x7) : 0x1) << 7);
+            else
+                state.timer3_5_ctl |= (1u << 7);
+        }
+    }
     if ((state.pwmn_seen ? state.pwmn_stat : (state.pwm_status & 0x3F)))
         state.pending_irqs |= (1u << 9);
     else
@@ -510,6 +517,8 @@ bool BekenEmulator::skip_idle(u64 step)
         u64 n = 1;
         if (fast_tick_idle()) {
             u64 target = state.last_slow + SLOW_TICK_INSNS;
+            if (sdk_phase_ && state.last_sdk + SLOW_TICK_INSNS < target)
+                target = state.last_sdk + SLOW_TICK_INSNS;
             u64 timer_due = next_timer_due(state);
             if (timer_due && timer_due < target)
                 target = timer_due;

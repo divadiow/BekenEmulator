@@ -206,6 +206,32 @@ static bool test_v1_fast_bank()
     return true;
 }
 
+static bool test_sdk_grid()
+{
+    std::string saved = env_get("EMU_SDK_PHASE");
+    env_set("EMU_SDK_PHASE", "1");
+    BekenEmulator *emu = make_emu("BK7231N");
+    env_set("EMU_SDK_PHASE", saved.empty() ? 0 : saved.c_str());
+    unsigned ticks = 0;
+    for (int i = 0; i < 50000; ++i) {
+        step(*emu, 685 + (i % 8) * 90);
+        if (ctl_of(*emu, 1) & STATUS0) {
+            ++ticks;
+            wr(*emu, BANK1_CTL, STATUS0);
+        }
+    }
+    PT_CHECK(ticks == 5000, "ten seconds of uneven execution chunks");
+    step(*emu, 3 * SLOW_TICK_INSNS + 17);
+    PT_CHECK(ctl_of(*emu, 1) & STATUS0, "late tick");
+    wr(*emu, BANK1_CTL, STATUS0);
+    step(*emu, SLOW_TICK_INSNS - 18);
+    PT_CHECK(!(ctl_of(*emu, 1) & STATUS0), "missed ticks coalesce");
+    step(*emu, 1);
+    PT_CHECK(ctl_of(*emu, 1) & STATUS0, "original phase retained");
+    delete emu;
+    return true;
+}
+
 static bool test_other_chips_keep_the_fixed_tick()
 {
     const char *names[3] = {"BK7231", "BK7231N", "BK7238"};
@@ -238,6 +264,7 @@ int timers_tests()
         {"test_acknowledged_status_drops_the_interrupt", test_acknowledged_status_drops_the_interrupt},
         {"test_next_timer_due_bounds_idle_skipping", test_next_timer_due_bounds_idle_skipping},
         {"test_v1_fast_bank", test_v1_fast_bank},
+        {"test_sdk_grid", test_sdk_grid},
         {"test_other_chips_keep_the_fixed_tick", test_other_chips_keep_the_fixed_tick},
     };
     int n = (int)(sizeof(tests) / sizeof(tests[0]));

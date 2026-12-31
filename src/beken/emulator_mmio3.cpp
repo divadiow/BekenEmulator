@@ -921,6 +921,7 @@ bool BekenEmulator::load_snapshot(const std::string &path, std::string *err)
         restore_legacy_gpio_state();
     }
     state.insn_count = insn_count;
+    state.last_sdk = insn_count - insn_count % SLOW_TICK_INSNS;
     /* Host-side events are outside snapshots: a press queued before the load
      * must not leak into the restored device on its next pacing boundary. */
     {

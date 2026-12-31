@@ -77,6 +77,10 @@ BK7231U, BK7231N and BK7238. The fixed SDK tick stays active. This is experiment
 because some stock firmware also needs PWM interrupts and timer counter readback
 when its callbacks run. BK7252-family timers are always scheduled.
 
+Set `EMU_SDK_PHASE=1` to test a phase-preserving 2 ms SDK tick on v1
+timer models. Peripheral polling keeps its original cadence. Missed ticks
+coalesce. The experiment changes firmware timing and can affect BLE startup.
+
 ## Tests
 
 ```sh

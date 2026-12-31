@@ -81,6 +81,7 @@ struct SimState {
     u32 uart1_int_enable, uart2_int_enable;
     u64 insn_count;
     u32 pwm_status, timer0_2_ctl, timer3_5_ctl, efuse_ctrl;
+    u64 last_sdk; // derived from device time at snapshot restore
     u32 hw_timer_counter[6];
     u64 hw_timer_due[6]; /* 0 = None */
     u32 saradc_cfg;
@@ -340,6 +341,7 @@ private:
     u64 chunk_device_insns_;
     u64 max_insns_; /* EMU_MAX_INSNS: stop after this many device insns (0 = unlimited) */
     bool idle_skip_;
+    bool sdk_phase_;
     bool schedule_fast_timers_;
     u64 idle_chunks_skipped_, chunks_run_;
     u32 exc_epoch_;
