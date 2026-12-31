@@ -319,6 +319,92 @@ static bool test_v1_pwm_layout()
     return true;
 }
 
+static bool test_sdk_grid()
+{
+    std::string saved = env_get("EMU_SDK_PHASE");
+    env_set("EMU_SDK_PHASE", 0);
+    BekenEmulator *emu = make_v1("BK7231N");
+    BekenEmulator *restored = make_v1("BK7231N");
+    BekenEmulator *slow = make_v1("BK7238", "0");
+    env_set("EMU_SDK_PHASE", "0");
+    BekenEmulator *legacy = make_v1("BK7238");
+    env_set("EMU_SDK_PHASE", saved.empty() ? 0 : saved.c_str());
+
+    // Enable halfway to the first poll. A late poll must not become
+    // the new origin, even with the independent fast bank switched off.
+    u64 due;
+    step(*slow, SLOW_TICK_INSNS / 2);
+    wr(*slow, BANK1_CTL, 1);
+    step(*slow, SLOW_TICK_INSNS / 2 + 420);
+    PT_CHECK(ctl_of(*slow, 1) & STATUS0, "preserve the first poll deadline");
+    wr(*slow, BANK1_CTL, 1 | STATUS0);
+    PT_CHECK(A::next_timer_due(*slow, slow->state, due) && due == 2 * SLOW_TICK_INSNS,
+             "idle skips respect the SDK deadline with fast timers off");
+    step(*slow, SLOW_TICK_INSNS - 420);
+    PT_CHECK(ctl_of(*slow, 1) & STATUS0, "recover the 420-instruction overshoot");
+    step(*slow, 420); // advance through the independent peripheral poll
+    wr(*slow, BANK1_CTL, 3 | STATUS0);
+    PT_CHECK(!A::next_timer_due(*slow, slow->state, due), "mixed bank clears SDK-only deadline");
+    step(*slow, SLOW_TICK_INSNS - 420);
+    PT_CHECK(!(ctl_of(*slow, 1) & STATUS0), "mixed bank waits for the original poll");
+    step(*slow, 420);
+    PT_CHECK(ctl_of(*slow, 1) & STATUS0, "mixed bank uses shared polling");
+    wr(*slow, BANK1_CTL, 1 | STATUS0);
+    step(*slow, 1);
+    PT_CHECK(A::next_timer_due(*slow, slow->state, due) && due == 4 * SLOW_TICK_INSNS + 420,
+             "returning to standalone timer 3 reanchors at the next poll");
+
+    wr(*legacy, BANK1_CTL, 1);
+    step(*legacy, SLOW_TICK_INSNS + 420);
+    wr(*legacy, BANK1_CTL, 1 | STATUS0);
+    step(*legacy, SLOW_TICK_INSNS - 420);
+    PT_CHECK(!(ctl_of(*legacy, 1) & STATUS0), "opt-out retains poll timing");
+    step(*legacy, 420);
+    PT_CHECK(ctl_of(*legacy, 1) & STATUS0, "opt-out tick at next poll");
+    delete slow;
+    delete legacy;
+
+    // Establish a nonzero phase and interleave the independent fast bank.
+    step(*emu, SLOW_TICK_INSNS + 731);
+    wr(*emu, BANK0_COUNTER, 26000);
+    wr(*emu, BANK0_CTL, 1);
+    wr(*emu, BANK1_COUNTER, 64);
+    wr(*emu, BANK1_CTL, 1 | STATUS0);
+    A::pacing(*emu);
+    unsigned ticks = 0, fast = 0;
+    for (int i = 0; i < 50000; ++i) {
+        step(*emu, 685 + (i % 8) * 90);
+        if (ctl_of(*emu, 0) & STATUS0) {
+            ++fast;
+            wr(*emu, BANK0_CTL, 1 | STATUS0);
+        }
+        if (ctl_of(*emu, 1) & STATUS0) {
+            ++ticks;
+            wr(*emu, BANK1_CTL, 1 | STATUS0);
+        }
+    }
+    PT_CHECK(ticks == 5000 && fast == 10000, "ten seconds of uneven execution chunks");
+    step(*emu, 3 * SLOW_TICK_INSNS + 17);
+    PT_CHECK(ctl_of(*emu, 1) & STATUS0, "late tick");
+    wr(*emu, BANK1_CTL, 1 | STATUS0);
+    PT_CHECK(emu->state.hw_timer_due[0] == emu->state.insn_count + SECOND / 1000 - 17,
+             "fast bank retains phase across missed deadlines");
+    std::string path = make_temp_file("sdk_phase_", ".snap"), err;
+    A::save_snapshot(*emu, path);
+    bool loaded = restored->load_snapshot(path, &err);
+    remove_file(path);
+    PT_CHECK(loaded, "load SDK timer snapshot");
+    step(*restored, SLOW_TICK_INSNS - 18);
+    PT_CHECK(!(ctl_of(*restored, 1) & STATUS0), "missed ticks coalesce");
+    step(*restored, 1);
+    PT_CHECK(ctl_of(*restored, 1) & STATUS0, "original SDK phase survives snapshot");
+    wr(*restored, BANK1_CTL, STATUS0);
+    PT_CHECK(!restored->state.hw_timer_due[3], "disable clears SDK deadline");
+    delete emu;
+    delete restored;
+    return true;
+}
+
 static bool test_other_chips_keep_the_fixed_tick()
 {
     const char *names[3] = {"BK7231", "BK7231N", "BK7238"};
@@ -354,6 +440,7 @@ int timers_tests()
         {"test_v1_live_reload", test_v1_live_reload},
         {"test_v1_pwm_irq", test_v1_pwm_irq},
         {"test_v1_pwm_layout", test_v1_pwm_layout},
+        {"test_sdk_grid", test_sdk_grid},
         {"test_other_chips_keep_the_fixed_tick", test_other_chips_keep_the_fixed_tick},
     };
     int n = (int)(sizeof(tests) / sizeof(tests[0]));

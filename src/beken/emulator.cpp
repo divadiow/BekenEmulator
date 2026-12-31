@@ -192,6 +192,7 @@ BekenEmulator::BekenEmulator(const Bytes &raw_flash, const Bytes &bootloader, co
     }
     schedule_fast_timers_ = chip->is_timer_v2() ||
         ((is_bk7231 || chip_variant == "BK7238") && env_get("EMU_V1_TIMERS") != "0");
+    sdk_phase_ = (is_bk7231 || chip_variant == "BK7238") && env_get("EMU_SDK_PHASE") != "0";
     idle_skip_ = env_get("EMU_IDLE_SKIP") != "0";
     idle_chunks_skipped_ = chunks_run_ = 0;
     exc_epoch_ = 0;

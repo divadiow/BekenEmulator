@@ -79,6 +79,12 @@ interrupts at slow-tick resolution (2 ms). An enabled timer with a zero
 reload reads the emulated clock without scheduling periodic interrupts.
 BK7252 and BK7252N keep their existing timer behaviour.
 
+On the BK7231-family and BK7238 models above, the fixed 2 ms SDK tick
+keeps its phase across CPU chunks and idle skips when timer 3 runs alone
+in the slow bank. Enabling timer 4 or 5 retains the shared polling model.
+BLE polling is unchanged. Late ticks coalesce into one pending interrupt.
+Set `EMU_SDK_PHASE=0` to restore the previous SDK and fast timer scheduling.
+
 ## Tests
 
 ```sh

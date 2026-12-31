@@ -774,6 +774,8 @@ void BekenEmulator::mmio_write_regs(u32 address, int size, u32 value)
         u32 w1c = value & (0x7u << 7);
         state.timer3_5_ctl = (value & ~(0x7u << 7)) | (state.timer3_5_ctl & (0x7u << 7));
         state.timer3_5_ctl &= ~w1c;
+        if (sdk_phase_ && (value & 7) != 1)
+            state.hw_timer_due[3] = 0;
         timer_enable_changed(state, 1, old_ctl, state.timer3_5_ctl);
         if (v1_fast_timers())
             sync_timer_irq();
@@ -1131,7 +1133,9 @@ void BekenEmulator::timer_enable_changed(SimState &s, int bank, u32 old_ctl, u32
 void BekenEmulator::tick_hw_timers(SimState &s)
 {
     u64 now = s.insn_count;
-    for (int idx = 0; idx < 6; idx++) {
+    // V1 uses slot 3 for the separate SDK tick.
+    int channels = chip->is_timer_v2() ? 6 : 3;
+    for (int idx = 0; idx < channels; idx++) {
         u64 due = s.hw_timer_due[idx];
         if (!due || now < due)
             continue;
@@ -1140,17 +1144,17 @@ void BekenEmulator::tick_hw_timers(SimState &s)
             s.timer0_2_ctl |= status;
         else
             s.timer3_5_ctl |= status;
-        u64 period = timer_period(s, idx);
-        s.hw_timer_due[idx] = (due + period > now) ? (due + period) : (now + period);
+        s.hw_timer_due[idx] = next_period(due, now, timer_period(s, idx));
     }
 }
 
 u64 BekenEmulator::next_timer_due(const SimState &s) const
 {
+    u64 best = sdk_phase_ && (s.timer3_5_ctl & 7) == 1 ? s.hw_timer_due[3] : 0;
     if (!schedule_fast_timers_) // A snapshot may have been saved with timers enabled.
-        return 0;
-    u64 best = 0;
-    for (int idx = 0; idx < 6; idx++) {
+        return best;
+    int channels = chip->is_timer_v2() ? 6 : 3;
+    for (int idx = 0; idx < channels; idx++) {
         u64 due = s.hw_timer_due[idx];
         if (due && (!best || due < best))
             best = due;

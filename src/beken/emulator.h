@@ -340,6 +340,7 @@ private:
     u64 chunk_device_insns_;
     u64 max_insns_; /* EMU_MAX_INSNS: stop after this many device insns (0 = unlimited) */
     bool idle_skip_;
+    bool sdk_phase_;
     bool schedule_fast_timers_;
     u64 idle_chunks_skipped_, chunks_run_;
     u32 exc_epoch_;
@@ -482,6 +483,14 @@ private:
     void ensure_vector_page();
     static void on_swi_cb(void *ctx);
     u32 saradc_sample_for(int channel);
+    // Coalesce missed periods into one status bit. On v1, keep the
+    // original phase even if a whole period elapsed between two checks.
+    u64 next_period(u64 due, u64 now, u64 period) const
+    {
+        if (due + period > now)
+            return due + period;
+        return sdk_phase_ ? now + period - (now - due) % period : now + period;
+    }
     u64 timer_period(const SimState &s, int idx) const;
     void timer_enable_changed(SimState &s, int bank, u32 old_ctl, u32 new_ctl);
     void tick_hw_timers(SimState &s);

@@ -96,6 +96,44 @@ static std::string chip_of(const TestCase &tc)
     return "BK7231";
 }
 
+// Adjust the selected copies only. The generated cases still exercise the
+// original clock with EMU_SDK_PHASE=0 or the Python runner.
+static void sdk_tick_expectations(TestCase &tc, std::vector<ExpectStr> &out)
+{
+    // Keep exact expectations for each clock. Only these firmware builds
+    // include a tick count or a timing-dependent heap snapshot in a marker.
+    static const char *const markers[][2] = {
+        {"enter [cc8000::V2.3.72::V2.04.51] main ok ; tick=172",
+         "enter [cc8000::V2.3.72::V2.04.51] main ok ; tick=179"},
+        {"enter [cc8000::V2.2.18::V2.03.47] main ok ; tick=173",
+         "enter [cc8000::V2.2.18::V2.03.47] main ok ; tick=180"},
+        {"device_init ok  free_mem_size:67376", "device_init ok  free_mem_size:67424"}
+    };
+    if (!tc.n_expected)
+        return;
+    out.assign(tc.expected, tc.expected + tc.n_expected);
+    for (int k = 0; k < tc.n_expected; ++k) {
+        const char *s = tc.expected[k].s;
+        for (size_t i = 0; i < sizeof(markers) / sizeof(markers[0]); ++i)
+            if (strcmp(s, markers[i][0]) == 0)
+                out[k].s = markers[i][1];
+        // BLE output can interrupt the early wake banner. Require the
+        // GPIO path, P16 status and the existing wake_event=2 marker.
+        if (strcmp(s, "IO wake up") == 0 && strcmp(tc.binary, "firmwares/BK7231N_Tuya_Rain_Sensor_CBU_1.1.9.bin") == 0) {
+            out[k].s = "wkupgpio config is  100000";
+            const ExpectStr status = {"Now status is 7", 1, 0};
+            out.push_back(status);
+        }
+    }
+    // wifi_stat:1 can precede the authentication frames required by this capture.
+    if (tc.n_pcap && strcmp(tc.binary, "firmwares/BK7231N_Tuya_CB3S_Factory_Module.bin") == 0) {
+        const ExpectStr auth = {"authenticated (open system)", 1, 0};
+        out.push_back(auth);
+    }
+    tc.expected = &out[0];
+    tc.n_expected = (int)out.size();
+}
+
 /* _parse_expected, with REPEATS applied the way Python evaluates it */
 static std::vector<std::pair<std::string, int> > parse_expected(const TestCase &tc)
 {
@@ -1520,6 +1558,8 @@ int main(int argc, char **argv)
 
     /* selected cases (with --cap-timeout applied to the copies we run) */
     std::vector<TestCase> capped;
+    std::vector<std::vector<ExpectStr> > tick_markers(g_case_count);
+    bool sdk_phase = !use_python && env_get("EMU_SDK_PHASE") != "0";
     std::vector<int> case_index;
     for (int i = 0; i < g_case_count; i++) {
         const TestCase &tc = g_cases[i];
@@ -1531,6 +1571,8 @@ int main(int argc, char **argv)
         if (!sel)
             continue;
         TestCase c = tc;
+        if (sdk_phase)
+            sdk_tick_expectations(c, tick_markers[i]);
         if (cap_timeout > 0 && c.timeout > cap_timeout)
             c.timeout = cap_timeout;
         capped.push_back(c);

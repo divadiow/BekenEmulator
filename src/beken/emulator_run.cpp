@@ -286,7 +286,17 @@ void BekenEmulator::pacing_inner()
     apply_gpio_events();
     sync_gpio_irq();
 
-    if (state.insn_count - state.last_slow >= SLOW_TICK_INSNS) {
+    // Keep the first v1 timer 3 tick on the original slow-poll deadline.
+    // After that, CPU chunk overruns must not move the SDK's 2 ms grid.
+    // Slot 3 is already saved in snapshots (zero in pre-phase snapshots).
+    // Only a standalone timer 3 identifies the fixed SDK tick. Firmware
+    // using other slow channels still needs the shared bank model.
+    bool phased = sdk_phase_ && (state.timer3_5_ctl & 7) == 1;
+    u64 &sdk_due = state.hw_timer_due[3];
+    if (phased && !sdk_due)
+        sdk_due = state.last_slow + SLOW_TICK_INSNS;
+    bool poll = state.insn_count - state.last_slow >= SLOW_TICK_INSNS;
+    if (poll) {
         state.last_slow = state.insn_count;
         if (!state.uart_at_line_start)
             out_flush();
@@ -364,12 +374,6 @@ void BekenEmulator::pacing_inner()
                     state.pwm_status |= old_pwm_timer_status_mask(pit->second);
             }
         }
-        if ((state.icu_int_enable & (1u << 8)) && chip->is_timer_v1()) {
-            if (chip->bktimer_v2)
-                state.timer3_5_ctl |= (((state.timer3_5_ctl & 0x7) ? (state.timer3_5_ctl & 0x7) : 0x1) << 7);
-            else
-                state.timer3_5_ctl |= (1u << 7);
-        }
         if (chip->has_audio() && (state.icu_int_enable & (1u << 10)) && (state.audio_fifo_conf & 0x3C)) {
             state.audio_dac_writes = 0;
             state.pending_irqs |= (1u << 10);
@@ -392,6 +396,15 @@ void BekenEmulator::pacing_inner()
         }
     }
 
+    bool tick = phased ? state.insn_count >= sdk_due : poll;
+    if (phased && tick)
+        sdk_due = next_period(sdk_due, state.insn_count, SLOW_TICK_INSNS);
+    if (tick && (state.icu_int_enable & (1u << 8)) && chip->is_timer_v1()) {
+        if (chip->bktimer_v2)
+            state.timer3_5_ctl |= (((state.timer3_5_ctl & 0x7) ? (state.timer3_5_ctl & 0x7) : 0x1) << 7);
+        else
+            state.timer3_5_ctl |= (1u << 7);
+    }
     sync_pwm_irq();
     if (schedule_fast_timers_ && (chip->is_timer_v2() || (state.timer0_2_ctl & 7)))
         tick_hw_timers(state);
